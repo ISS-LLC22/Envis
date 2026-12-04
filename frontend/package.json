@@ -2,28 +2,49 @@
   "name": "envis-frontend",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "npm@10.9.9",
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.24.0",
-    "axios": "^1.6.0",
-    "date-fns": "^3.0.0",
     "lucide-react": "^0.344.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-scripts": "5.0.1",
-    "recharts": "^2.10.0"
+    "react-scripts": "5.0.1"
   },
   "scripts": {
-    "start": "react-scripts start",
+    "start": "node scripts/start.cjs",
     "build": "react-scripts build",
     "test": "react-scripts test",
-    "eject": "react-scripts eject"
+    "eject": "react-scripts eject",
+    "test:development": "node --test scripts/development-server.test.cjs"
   },
   "eslintConfig": {
-    "extends": ["react-app"]
+    "extends": [
+      "react-app"
+    ]
   },
   "browserslist": {
-    "production": [">0.2%", "not dead", "not op_mini all"],
-    "development": ["last 1 chrome version", "last 1 firefox version", "last 1 safari version"]
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
   },
-  "proxy": "http://localhost:8000"
+  "proxy": "http://localhost:8000",
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "overrides": {
+    "@svgr/webpack": "8.1.0",
+    "resolve-url-loader": "5.0.0",
+    "serialize-javascript": "7.1.4",
+    "websocket-driver": "0.8.3",
+    "uuid": "11.1.1",
+    "@tootallnate/once": "2.0.1",
+    "webpack-dev-server": "6.1.0",
+    "webpack-dev-middleware": "8.6.3"
+  }
 }

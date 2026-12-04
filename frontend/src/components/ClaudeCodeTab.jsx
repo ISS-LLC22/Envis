@@ -151,19 +151,19 @@ function ArchitectureSection() {
 function BackendAPISection() {
   const endpoints = [
     { method: 'GET', path: '/alerts/active', desc: 'List active NWS alerts' },
-    { method: 'POST', path: '/alerts/ingest', desc: 'Trigger NWS alert ingest' },
+    { method: 'POST', path: '/alerts/ingest', desc: 'Unavailable; no ingestion without verified authorization' },
     { method: 'GET', path: '/alerts/summary', desc: 'Alert summary by severity/event' },
     { method: 'GET', path: '/islog/', desc: 'List IS-Log entries (filterable)' },
     { method: 'POST', path: '/islog/', desc: 'Create IS-Log entry' },
     { method: 'GET', path: '/islog/stats', desc: 'Hit rate, Brier scores, counts' },
     { method: 'PATCH', path: '/islog/{id}', desc: 'Update outcome/hit-miss/Brier' },
-    { method: 'POST', path: '/wizard/query', desc: 'AI Wizard query (auto-logs)' },
+    { method: 'POST', path: '/wizard/query', desc: 'Unavailable (503); no processing or log' },
     { method: 'GET', path: '/stakeholders/types', desc: 'List 8 stakeholder types' },
     { method: 'GET', path: '/stakeholders/islog/{id}/{type}', desc: 'Stakeholder-specific view' },
     { method: 'GET', path: '/stakeholders/islog/{id}/all', desc: 'All 8 stakeholder views' },
-    { method: 'GET', path: '/verification/storm-events', desc: 'NCEI historical lookup' },
-    { method: 'POST', path: '/verification/verify/{id}', desc: 'Verify prediction, calc Brier' },
-    { method: 'GET', path: '/verification/leaderboard', desc: 'Domain accuracy leaderboard' },
+    { method: 'GET', path: '/verification/storm-events', desc: 'Unavailable lookup status; no observations' },
+    { method: 'POST', path: '/verification/verify/{id}', desc: 'Return pending verification; no score is written' },
+    { method: 'GET', path: '/verification/leaderboard', desc: 'Unavailable ranking; verified provenance absent' },
   ];
 
   const METHOD_COLORS = { GET: 'var(--accent-teal)', POST: 'var(--accent-green)', PATCH: 'var(--accent-amber)', DELETE: 'var(--accent-red)' };
@@ -251,18 +251,18 @@ function ServicesSection() {
   const services = [
     {
       name: 'NWS Ingest (nws_ingest.py)',
-      desc: 'Polls api.weather.gov/alerts/active every 5 minutes via APScheduler. Deduplicates by alert_id. Parses GeoJSON feature properties.',
+      desc: 'Adapter code is retained for future authorized operation. Startup scheduling and manual ingestion are disabled; stored alerts do not establish current freshness.',
       rules: ['Upsert-safe (no duplicates)', 'ISO 8601 datetime parsing', 'Area filtering by state code'],
     },
     {
       name: 'AI Wizard (ai_wizard.py)',
-      desc: 'Sends queries to claude-sonnet-4-6 with system prompt enforcing 8 discipline rules. Returns structured JSON with confidence, sources, gaps.',
+      desc: 'Provider processing is disabled. The endpoint returns 503 before database or model work; operator authorization, consent and cost controls are not implemented.',
       rules: ['Cite sources (Rule 1)', 'Show confidence 0–1 (Rule 2)', 'Fact/Inference/Estimate labels (Rule 3)', 'Name data gaps (Rule 4)', 'No false certainty (Rule 5)', 'Historical comparison (Rule 6)', 'Auto-log to IS-Log (Rule 7)', 'Flag outside confidence range (Rule 8)'],
     },
     {
       name: 'NCEI Verification (ncei_verification.py)',
-      desc: 'Queries NCEI CDO API for historical storm event data. Calculates Brier score: (p - o)² where p=predicted probability, o=observed boolean.',
-      rules: ['Brier Score 0.0 = perfect', 'Supports event type + state + year range filters', 'Falls back to mock data without API key'],
+      desc: 'Storm Events observations and independent outcome verification are unavailable. The former precipitation request, fixed example fallback and keyword-based verification were removed.',
+      rules: ['No mock historical numbers', 'Free-text outcomes remain unverified', 'Recorded scores are preserved, not ranked as accuracy evidence'],
     },
     {
       name: 'Stakeholder Router (stakeholder_router.py)',

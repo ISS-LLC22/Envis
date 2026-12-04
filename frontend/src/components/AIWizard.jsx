@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Wand2, AlertCircle, CheckCircle, BookOpen } from 'lucide-react';
 
-const API = process.env.REACT_APP_API_URL || 'http://localhost:8000';
+const UNAVAILABLE = 'AI processing is unavailable pending verified operator authorization, consent and spending controls. No model request is sent or logged. An API key alone does not enable processing.';
 
 const DOMAINS = [
   { value: '', label: 'Auto-detect domain' },
@@ -27,38 +27,13 @@ export default function AIWizard() {
   const [domain, setDomain] = useState('');
   const [context, setContext] = useState('');
   const [autoLog, setAutoLog] = useState(true);
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState(null);
+  const [loading] = useState(false);
+  const [result] = useState(null);
   const [error, setError] = useState('');
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
-    if (!query.trim()) return;
-    setLoading(true);
-    setError('');
-    setResult(null);
-
-    try {
-      const resp = await fetch(`${API}/wizard/query`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: query.trim(),
-          domain: domain || null,
-          context: context || null,
-          auto_log: autoLog,
-        }),
-      });
-      if (!resp.ok) {
-        const err = await resp.json();
-        throw new Error(err.detail || 'Wizard query failed');
-      }
-      setResult(await resp.json());
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
+    setError(UNAVAILABLE);
   };
 
   return (
@@ -68,10 +43,11 @@ export default function AIWizard() {
           <Wand2 size={22} color="var(--accent-cyan)" /> AI Wizard
         </h2>
         <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}>
-          Environmental intelligence queries governed by 8 scientific discipline rules
+          AI processing unavailable — scientific requirements are not evidence of an implemented or calibrated service
         </p>
       </div>
 
+      <div className="envis-card" role="status">{UNAVAILABLE}</div>
       <DisciplineRulesCard />
 
       <div className="envis-card">
@@ -120,8 +96,8 @@ export default function AIWizard() {
               />
               Auto-log to IS-Log
             </label>
-            <button className="btn-primary" type="submit" disabled={loading || !query.trim()}>
-              {loading ? 'Querying Claude...' : 'Ask Wizard'}
+            <button className="btn-primary" type="submit" disabled aria-disabled="true">
+              AI processing unavailable
             </button>
           </div>
         </form>
@@ -151,11 +127,7 @@ export default function AIWizard() {
           <div>
             <div style={{ fontSize: '0.8rem', color: 'var(--accent-red)', fontWeight: 600 }}>Error</div>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>{error}</div>
-            {error.includes('ANTHROPIC_API_KEY') && (
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
-                Set ANTHROPIC_API_KEY in your .env file to enable the AI Wizard.
-              </div>
-            )}
+
           </div>
         </div>
       )}

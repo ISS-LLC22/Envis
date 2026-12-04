@@ -42,25 +42,12 @@ async def verify_islog_entry(entry_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/leaderboard")
-async def accuracy_leaderboard(db: AsyncSession = Depends(get_db)):
-    from sqlalchemy import func
-    from ..models import DomainEnum
-
-    rows = []
-    for domain in DomainEnum:
-        q = select(
-            func.count(ISLogEntry.id).label("count"),
-            func.avg(ISLogEntry.confidence_score).label("avg_confidence"),
-            func.avg(ISLogEntry.brier_score).label("avg_brier"),
-        ).where(ISLogEntry.domain == domain)
-        result = await db.execute(q)
-        row = result.one()
-        if row.count:
-            rows.append({
-                "domain": domain.value,
-                "count": row.count,
-                "avg_confidence": round(float(row.avg_confidence or 0), 3),
-                "avg_brier_score": round(float(row.avg_brier or 0), 4) if row.avg_brier else None,
-            })
-
-    return sorted(rows, key=lambda r: (r["avg_brier_score"] or 1), reverse=False)
+async def accuracy_leaderboard():
+    # Existing scores may be manually entered or produced by the former
+    # keyword matcher. Preserve those records; do not rank them as evidence.
+    return {
+        "status": "unavailable",
+        "verification_status": "NOT_VERIFIED",
+        "rows": [],
+        "note": "Accuracy ranking is unavailable because no independently verified outcome provenance is bound to these records. Recorded scores remain unchanged and are not validation evidence.",
+    }
