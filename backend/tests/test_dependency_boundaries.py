@@ -23,6 +23,11 @@ class DependencyBoundaryTests(unittest.TestCase):
             with self.subTest(package=name):
                 self.assertEqual(version(name), pinned)
 
+    def test_audited_runtime_installer_matches_the_hashed_bootstrap(self):
+        bootstrap = Path(__file__).resolve().parents[1] / 'bootstrap.lock'
+        declared = next(line for line in bootstrap.read_text().splitlines() if line.startswith('pip=='))
+        self.assertEqual(version('pip'), declared.split('==', 1)[1].split()[0])
+
     def test_urlencoded_form_limits_are_enforced_by_the_actual_parser(self):
         app = FastAPI()
 

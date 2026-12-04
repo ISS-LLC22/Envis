@@ -31,7 +31,7 @@ Source-level tests and a successful frontend build do not establish production r
 ### 1. Prerequisites
 
 - Python 3.12 for the locked and tested backend environment
-- Node.js 22.15.0 or later
+- Node.js 22.23.5 and npm 10.9.9 for the locked and tested frontend environment
 - PostgreSQL 15+
 - No provider API key is needed for the disabled AI path or local regression tests
 
@@ -44,7 +44,10 @@ CREATE DATABASE envis;
 ### 3. Backend
 
 ```bash
-pip install --require-hashes -r backend/requirements.lock
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --require-hashes --only-binary=:all: -r backend/bootstrap.lock
+python -m pip install --require-hashes -r backend/requirements.lock
 cp .env.template .env
 # Edit the root .env with a local development DATABASE_URL
 
@@ -58,6 +61,7 @@ Startup does not create or change database tables. Use a separately authorized m
 
 ```bash
 cd frontend
+npm install --global npm@10.9.9 --ignore-scripts --no-audit --no-fund
 npm ci --ignore-scripts
 # Copy REACT_APP_API_URL=http://localhost:8000 into frontend/.env.local
 npm start

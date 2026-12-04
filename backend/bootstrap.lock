@@ -1,0 +1,4 @@
+# Installer present in the audited runtime environment. Pin and verify it
+# before application installation; do not rely on the runner's bundled pip.
+pip==26.2.2 \
+    --hash=sha256:fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70
