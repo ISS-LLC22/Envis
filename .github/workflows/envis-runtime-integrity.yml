@@ -1,0 +1,64 @@
+name: Envis runtime truth and dependency boundaries
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  backend-truth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install the hashed backend dependency graph in isolation
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --require-hashes -r backend/requirements.lock
+          .venv/bin/pip check
+      - name: Verify unavailable capabilities and preservation of recorded data
+        run: .venv/bin/python -m unittest discover -s backend/tests -v
+      - name: Compile backend source
+        run: .venv/bin/python -m compileall -q backend
+      - name: Audit the actual installed backend graph without suppressing findings
+        run: |
+          python3 -m venv .audit-venv
+          .audit-venv/bin/pip install pip-audit==2.10.1
+          envis_runtime_site=$(.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')
+          .audit-venv/bin/pip-audit --path "$envis_runtime_site"
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install the reviewed frontend dependency graph
+        working-directory: frontend
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Execute actual component runtime-truth regressions
+        working-directory: frontend
+        env:
+          CI: 'true'
+        run: npm test -- --watchAll=false --runInBand
+      - name: Compile and exercise the actual local development server
+        working-directory: frontend
+        run: npm run test:development
+      - name: Build frontend from exact source
+        working-directory: frontend
+        env:
+          CI: 'true'
+        run: npm run build
+      - name: Audit the existing dependency graph without suppressing findings
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+      - name: State verification limits
+        if: always()
+        run: |
+          echo 'Component tests and build output do not establish production authorization, forecast calibration, current source freshness, human acceptance or live deployment. Audit failures remain blockers; no findings are suppressed.' >> "$GITHUB_STEP_SUMMARY"

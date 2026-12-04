@@ -23,6 +23,8 @@ export default function StakeholderViews() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [recentEntries, setRecentEntries] = useState([]);
+  const [recordsAvailable, setRecordsAvailable] = useState(false);
+  const [accessNotice, setAccessNotice] = useState('Checking private record availability.');
 
   useEffect(() => {
     fetch(`${API}/stakeholders/types`)
@@ -30,14 +32,22 @@ export default function StakeholderViews() {
       .then(setStakeholderTypes)
       .catch(console.error);
 
-    fetch(`${API}/islog/?limit=20`)
-      .then(r => r.json())
-      .then(data => setRecentEntries(Array.isArray(data) ? data : []))
-      .catch(console.error);
+    let cancelled = false;
+    fetch(`${API}/capabilities`)
+      .then(async response => {
+        if (!response.ok || (await response.json())?.private_records !== 'available') throw new Error('Private record views are unavailable until verified authorization is implemented. Audience descriptions remain available.');
+        const records = await fetch(`${API}/islog/?limit=20`);
+        if (!records.ok) throw new Error('Private record views could not be loaded. No record count or content is confirmed.');
+        const data = await records.json();
+        if (!Array.isArray(data)) throw new Error('The private record response could not be confirmed.');
+        if (!cancelled) { setRecentEntries(data); setRecordsAvailable(true); setAccessNotice(''); }
+      })
+      .catch(error => { if (!cancelled) { setRecentEntries([]); setRecordsAvailable(false); setAccessNotice(error.message || 'Private record views are unavailable.'); } });
+    return () => { cancelled = true; };
   }, []);
 
   const fetchView = async (type) => {
-    if (!entryId) return;
+    if (!entryId || !recordsAvailable) return;
     setLoading(true);
     setError('');
     setView(null);
@@ -53,7 +63,7 @@ export default function StakeholderViews() {
   };
 
   const fetchAllViews = async () => {
-    if (!entryId) return;
+    if (!entryId || !recordsAvailable) return;
     setLoading(true);
     setError('');
     setAllViews(null);
@@ -94,21 +104,24 @@ export default function StakeholderViews() {
       </div>
 
       <div className="envis-card">
+        {accessNotice && <p role="status">{accessNotice}</p>}
         <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: '0.9rem', marginBottom: '0.75rem' }}>Load IS-Log Entry</h3>
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: '120px' }}>
             <input
               type="number"
+              disabled={!recordsAvailable}
+              aria-label="IS-Log entry identifier"
               value={entryId}
               onChange={e => setEntryId(e.target.value)}
               placeholder="IS-Log Entry ID..."
               min="1"
             />
           </div>
-          <button className="btn-primary" onClick={() => fetchView(selectedType)} disabled={!entryId || loading} style={{ fontSize: '0.8rem' }}>
+          <button className="btn-primary" onClick={() => fetchView(selectedType)} disabled={!entryId || loading || !recordsAvailable} style={{ fontSize: '0.8rem' }}>
             Load {selectedType.replace('_', ' ')} View
           </button>
-          <button className="btn-secondary" onClick={fetchAllViews} disabled={!entryId || loading} style={{ fontSize: '0.8rem' }}>
+          <button className="btn-secondary" onClick={fetchAllViews} disabled={!entryId || loading || !recordsAvailable} style={{ fontSize: '0.8rem' }}>
             Load All 8 Views
           </button>
         </div>

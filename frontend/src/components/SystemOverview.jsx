@@ -1,63 +1,85 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Activity, AlertTriangle, Database, Zap, TrendingUp, Globe } from 'lucide-react';
 
 const API = process.env.REACT_APP_API_URL || 'http://localhost:8000';
+const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : 'Unavailable';
+
+async function readResponse(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('The data request failed');
+  return response.json();
+}
 
 export default function SystemOverview() {
   const [alertSummary, setAlertSummary] = useState(null);
   const [islogStats, setIslogStats] = useState(null);
-  const [activeAlerts, setActiveAlerts] = useState([]);
+  const [activeAlerts, setActiveAlerts] = useState(null);
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [privateAccess, setPrivateAccess] = useState('checking');
+  const requestId = useRef(0);
 
   const fetchData = async () => {
+    const request = ++requestId.current;
     setLoading(true);
+    setLastRefresh(null);
+    setLoadError('');
+    setPrivateAccess('checking');
     try {
-      const [alertRes, statsRes, alertListRes] = await Promise.allSettled([
-        fetch(`${API}/alerts/summary`).then(r => r.json()),
-        fetch(`${API}/islog/stats`).then(r => r.json()),
-        fetch(`${API}/alerts/active?limit=10`).then(r => r.json()),
+      const readPrivateSummary = async () => {
+        const capabilities = await readResponse(`${API}/capabilities`);
+        if (capabilities?.private_records === 'unavailable') return { access: 'unavailable', stats: null };
+        if (capabilities?.private_records !== 'available') throw new Error('Private capability was not confirmed');
+        return { access: 'available', stats: await readResponse(`${API}/islog/stats`) };
+      };
+      const [alertRes, privateRes, alertListRes] = await Promise.allSettled([
+        readResponse(`${API}/alerts/summary`),
+        readPrivateSummary(),
+        readResponse(`${API}/alerts/active?limit=10`),
       ]);
-      if (alertRes.status === 'fulfilled') setAlertSummary(alertRes.value);
-      if (statsRes.status === 'fulfilled') setIslogStats(statsRes.value);
-      if (alertListRes.status === 'fulfilled') setActiveAlerts(alertListRes.value);
-      setLastRefresh(new Date().toLocaleTimeString());
+      if (request !== requestId.current) return;
+      const alertData = alertRes.status === 'fulfilled' && count(alertRes.value?.total_active) !== 'Unavailable' ? alertRes.value : null;
+      const privateState = privateRes.status === 'fulfilled' ? privateRes.value : { access: 'unknown', stats: null };
+      const statsData = count(privateState.stats?.total_entries) !== 'Unavailable' ? privateState.stats : null;
+      const alertList = alertListRes.status === 'fulfilled' && Array.isArray(alertListRes.value) ? alertListRes.value : null;
+      setAlertSummary(alertData);
+      setIslogStats(statsData);
+      setActiveAlerts(alertList);
+      setPrivateAccess(privateState.access);
+      const errors = [];
+      if (alertData && alertList) setLastRefresh(new Date().toLocaleTimeString());
+      else errors.push('Some public alert records could not be loaded. Unavailable values are not zero. Refresh to retry.');
+      if (privateState.access === 'unknown') errors.push('Private record availability or its response could not be confirmed. Refresh to retry.');
+      else if (privateState.access === 'available' && !statsData) errors.push('The private record summary could not be confirmed. Refresh to retry.');
+      setLoadError(errors.join(' '));
     } catch (err) {
-      console.error('Failed to fetch overview data', err);
+      if (request === requestId.current) setLoadError('Records could not be loaded. Refresh to retry.');
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchData();
     const interval = setInterval(fetchData, 60000);
-    return () => clearInterval(interval);
+    return () => { requestId.current += 1; clearInterval(interval); };
   }, []);
-
-  const handleIngest = async () => {
-    try {
-      await fetch(`${API}/alerts/ingest`, { method: 'POST' });
-      setTimeout(fetchData, 1000);
-    } catch (err) {
-      console.error('Ingest failed', err);
-    }
-  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
       <SectionHeader
         title="System Overview"
-        subtitle="Live NWS alerts · IS-Log performance · Platform status"
+        subtitle="Stored NWS alerts · Recorded outcomes · Availability status"
         action={
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
             {lastRefresh && (
               <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                Updated {lastRefresh}
+                Public alerts retrieved {lastRefresh}
               </span>
             )}
-            <button className="btn-secondary" onClick={handleIngest} style={{ fontSize: '0.7rem' }}>
-              Ingest NWS Now
+            <button className="btn-secondary" disabled style={{ fontSize: '0.7rem' }}>
+              Ingestion unavailable
             </button>
             <button className="btn-secondary" onClick={fetchData} style={{ fontSize: '0.7rem' }}>
               Refresh
@@ -65,32 +87,35 @@ export default function SystemOverview() {
           </div>
         }
       />
+      {loadError && <div className="envis-card" role="alert">{loadError}</div>}
+      {privateAccess === 'unavailable' && <div className="envis-card" role="status">Private records are unavailable pending verified authorization. No private record request was made.</div>}
+      <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Private records and changes are unavailable pending verified authorization. Automatic ingestion is disabled. Retrieving stored public alerts does not verify current source freshness; recorded outcome scores do not establish forecast accuracy.</p>
 
       <div className="grid-4">
         <StatCard
           icon={<AlertTriangle size={18} />}
-          label="Active NWS Alerts"
-          value={loading ? '—' : (alertSummary?.total_active ?? 0)}
+          label="Stored Active NWS Alerts"
+          value={loading ? '—' : count(alertSummary?.total_active)}
           color="var(--accent-amber)"
         />
         <StatCard
           icon={<Database size={18} />}
           label="IS-Log Entries"
-          value={loading ? '—' : (islogStats?.total_entries ?? 0)}
+          value={loading ? '—' : count(islogStats?.total_entries)}
           color="var(--accent-cyan)"
         />
         <StatCard
           icon={<TrendingUp size={18} />}
-          label="Hit Rate"
-          value={loading ? '—' : (islogStats?.hit_rate != null ? `${(islogStats.hit_rate * 100).toFixed(1)}%` : 'N/A')}
+          label="Recorded Hit Rate (Unverified)"
+          value={loading ? '—' : (typeof islogStats?.hit_rate === 'number' && Number.isFinite(islogStats.hit_rate) ? `${(islogStats.hit_rate * 100).toFixed(1)}%` : 'Unavailable')}
           color="var(--accent-green)"
         />
         <StatCard
           icon={<Activity size={18} />}
-          label="Avg Brier Score"
-          value={loading ? '—' : (islogStats?.avg_brier_score?.toFixed(3) ?? 'N/A')}
+          label="Recorded Avg Brier (Unverified)"
+          value={loading ? '—' : (typeof islogStats?.avg_brier_score === 'number' && Number.isFinite(islogStats.avg_brier_score) ? islogStats.avg_brier_score.toFixed(3) : 'Unavailable')}
           color="var(--accent-teal)"
-          subtitle="Lower is better"
+          subtitle="Recorded values, not verified accuracy"
         />
       </div>
 
@@ -176,14 +201,14 @@ function AlertBySeverityCard({ data, loading }) {
 }
 
 function ISLogPerformanceCard({ data, loading }) {
-  const hits = data?.hits || 0;
-  const misses = data?.misses || 0;
-  const pending = data?.pending || 0;
+  const hits = count(data?.hits);
+  const misses = count(data?.misses);
+  const pending = count(data?.pending);
 
   return (
     <div className="envis-card">
       <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: '0.95rem', marginBottom: '1rem' }}>
-        IS-Log Performance
+        Recorded IS-Log Outcomes (Unverified)
       </h3>
       {loading ? (
         <div className="loading-pulse" style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Loading...</div>
@@ -203,7 +228,7 @@ function ISLogPerformanceCard({ data, loading }) {
           </div>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-              <span>Avg Confidence</span>
+              <span>Entered Avg Confidence (Uncalibrated)</span>
               <span>{data?.avg_confidence != null ? (data.avg_confidence * 100).toFixed(1) + '%' : 'N/A'}</span>
             </div>
             <div className="confidence-bar">
@@ -231,9 +256,11 @@ function ActiveAlertsTable({ alerts, loading }) {
       </h3>
       {loading ? (
         <div className="loading-pulse" style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Loading...</div>
+      ) : !Array.isArray(alerts) ? (
+        <div role="status">Stored alerts are unavailable. Refresh to retry.</div>
       ) : alerts.length === 0 ? (
         <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', padding: '1rem 0' }}>
-          No active alerts — click "Ingest NWS Now" to fetch current data
+          No active alerts were returned from the stored records. This does not establish that no current alerts exist.
         </div>
       ) : (
         <div style={{ overflowX: 'auto' }}>
@@ -269,10 +296,10 @@ function ActiveAlertsTable({ alerts, loading }) {
 
 function DataSourcesCard() {
   const sources = [
-    { name: 'NWS Alerts API', url: 'api.weather.gov', status: 'active', color: 'var(--accent-green)' },
-    { name: 'NCEI Storm Events', url: 'ncdc.noaa.gov/stormevents', status: 'active', color: 'var(--accent-green)' },
-    { name: 'Anthropic Claude', url: 'anthropic.com', status: 'active', color: 'var(--accent-green)' },
-    { name: 'PostgreSQL DB', url: 'localhost:5432', status: 'active', color: 'var(--accent-green)' },
+    { name: 'NWS Alerts API', url: 'api.weather.gov', status: 'implemented', color: 'var(--accent-green)' },
+    { name: 'NCEI Storm Events', url: 'ncdc.noaa.gov/stormevents', status: 'unavailable', color: 'var(--accent-amber)' },
+    { name: 'Anthropic Claude', url: 'anthropic.com', status: 'disabled', color: 'var(--accent-amber)' },
+    { name: 'PostgreSQL DB', url: 'DATABASE_URL', status: 'implemented', color: 'var(--accent-green)' },
     { name: 'EPA AQI', url: 'airnowapi.org', status: 'planned', color: 'var(--accent-amber)' },
     { name: 'USGS StreamStats', url: 'streamstats.usgs.gov', status: 'planned', color: 'var(--accent-amber)' },
   ];
@@ -300,30 +327,14 @@ function DataSourcesCard() {
 }
 
 function PlatformHealthCard() {
-  const checks = [
-    { label: 'FastAPI Backend', ok: true },
-    { label: 'PostgreSQL', ok: true },
-    { label: 'NWS Ingest Scheduler', ok: true },
-    { label: 'AI Wizard (Anthropic)', ok: true },
-    { label: 'NCEI Verification', ok: true },
-    { label: 'Stakeholder Router', ok: true },
-  ];
-
   return (
     <div className="envis-card">
       <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: '0.95rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         <Zap size={16} /> Platform Health
       </h3>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-        {checks.map(c => (
-          <div key={c.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
-            <span style={{ color: 'var(--text-secondary)' }}>{c.label}</span>
-            <span style={{ color: c.ok ? 'var(--accent-green)' : 'var(--accent-red)', fontSize: '0.7rem', fontWeight: 600 }}>
-              {c.ok ? 'ONLINE' : 'OFFLINE'}
-            </span>
-          </div>
-        ))}
-      </div>
+      <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+        Runtime availability is not monitored by this dashboard.
+      </p>
     </div>
   );
 }

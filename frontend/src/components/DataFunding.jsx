@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Database, DollarSign, BarChart3, ExternalLink } from 'lucide-react';
 
 const API = process.env.REACT_APP_API_URL || 'http://localhost:8000';
@@ -8,7 +8,7 @@ const DATA_SOURCES = [
     name: 'NWS Alerts API',
     agency: 'National Weather Service',
     url: 'https://api.weather.gov',
-    status: 'active',
+    status: 'implemented',
     cost: 'Free',
     type: 'API',
     endpoint: '/alerts/active',
@@ -20,25 +20,25 @@ const DATA_SOURCES = [
     name: 'NCEI Storm Events',
     agency: 'National Centers for Environmental Information',
     url: 'https://www.ncdc.noaa.gov/stormevents/',
-    status: 'active',
+    status: 'unavailable',
     cost: 'Free',
     type: 'API / CSV',
-    endpoint: '/cdo-web/api/v2/data',
-    latency: 'Historical (updated monthly)',
+    endpoint: 'Adapter not implemented',
+    latency: 'No observations retrieved',
     domains: ['meteorology', 'hydrology', 'wildfire'],
-    notes: 'Free API key from ncdc.noaa.gov. Rate limited to 1,000 req/day (free tier).',
+    notes: 'The former placeholder did not retrieve Storm Events observations. A key alone does not enable verification.',
   },
   {
     name: 'Anthropic Claude API',
     agency: 'Anthropic',
     url: 'https://www.anthropic.com',
-    status: 'active',
+    status: 'disabled',
     cost: 'Pay-per-token',
     type: 'LLM API',
     endpoint: '/v1/messages',
-    latency: '2–10 sec',
+    latency: 'No model requests enabled',
     domains: ['multi_domain'],
-    notes: 'claude-sonnet-4-6 model. Typical query: $0.003–$0.02.',
+    notes: 'Processing is blocked pending verified operator authorization, consent and spending controls. No request is sent.',
   },
   {
     name: 'EPA AirNow API',
@@ -131,7 +131,8 @@ const FUNDING_SOURCES = [
 ];
 
 export default function DataFunding() {
-  const [leaderboard, setLeaderboard] = useState([]);
+  const [leaderboard, setLeaderboard] = useState(null);
+  const stormRequest = useRef(0);
   const [stormType, setStormType] = useState('Tornado');
   const [stormData, setStormData] = useState(null);
   const [loadingStorm, setLoadingStorm] = useState(false);
@@ -139,21 +140,35 @@ export default function DataFunding() {
 
   useEffect(() => {
     fetch(`${API}/verification/leaderboard`)
-      .then(r => r.json())
-      .then(data => setLeaderboard(Array.isArray(data) ? data : []))
-      .catch(console.error);
+      .then(r => { if (!r.ok) throw new Error('Ranking status could not be loaded'); return r.json(); })
+      .then(data => setLeaderboard(data))
+      .catch(() => setLeaderboard({ status: 'error' }));
   }, []);
 
   const loadStormData = async () => {
+    const request = ++stormRequest.current;
+    const eventType = stormType;
     setLoadingStorm(true);
+    setStormData(null);
     try {
-      const resp = await fetch(`${API}/verification/storm-events?event_type=${encodeURIComponent(stormType)}`);
-      setStormData(await resp.json());
+      const resp = await fetch(`${API}/verification/storm-events?event_type=${encodeURIComponent(eventType)}`);
+      if (!resp.ok) throw new Error('Historical lookup status could not be loaded');
+      await resp.json();
+      // Older servers may return fixed mock values or unrelated observations.
+      // This adapter has no verified Storm Events data contract to display.
+      if (request === stormRequest.current) setStormData({ status: 'unavailable', event_type: eventType });
     } catch (err) {
-      console.error(err);
+      if (request === stormRequest.current) setStormData({ status: 'error', event_type: eventType });
     } finally {
-      setLoadingStorm(false);
+      if (request === stormRequest.current) setLoadingStorm(false);
     }
+  };
+
+  const changeStormType = (value) => {
+    stormRequest.current += 1;
+    setStormType(value);
+    setStormData(null);
+    setLoadingStorm(false);
   };
 
   return (
@@ -163,7 +178,7 @@ export default function DataFunding() {
           <Database size={22} color="var(--accent-cyan)" /> Data & Funding
         </h2>
         <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}>
-          Data source registry, NCEI verification, accuracy leaderboard, and funding directory
+          Data source capabilities, historical lookup status, verification limits, and funding references
         </p>
       </div>
 
@@ -186,7 +201,7 @@ export default function DataFunding() {
       </div>
 
       {activeTab === 'sources' && <DataSourcesPanel sources={DATA_SOURCES} />}
-      {activeTab === 'ncei' && <NCEIPanel stormType={stormType} setStormType={setStormType} stormData={stormData} loading={loadingStorm} onLoad={loadStormData} />}
+      {activeTab === 'ncei' && <NCEIPanel stormType={stormType} setStormType={changeStormType} stormData={stormData} loading={loadingStorm} onLoad={loadStormData} />}
       {activeTab === 'leaderboard' && <LeaderboardPanel data={leaderboard} />}
       {activeTab === 'funding' && <FundingPanel sources={FUNDING_SOURCES} />}
     </div>
@@ -200,7 +215,7 @@ function DataSourcesPanel({ sources }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div style={{ display: 'flex', gap: '0.5rem' }}>
-        {['all', 'active', 'planned'].map(f => (
+        {['all', 'implemented', 'unavailable', 'disabled', 'planned'].map(f => (
           <button key={f} className={filter === f ? 'btn-primary' : 'btn-secondary'} onClick={() => setFilter(f)} style={{ fontSize: '0.72rem', padding: '0.3rem 0.8rem', textTransform: 'capitalize' }}>
             {f}
           </button>
@@ -214,7 +229,7 @@ function DataSourcesPanel({ sources }) {
               <div style={{ flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
                   <span style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, fontSize: '0.9rem' }}>{src.name}</span>
-                  <span className={`badge ${src.status === 'active' ? 'badge-green' : 'badge-amber'}`}>{src.status}</span>
+                  <span className={`badge ${src.status === 'implemented' ? 'badge-cyan' : 'badge-amber'}`}>{src.status}</span>
                   <span className="badge badge-cyan">{src.type}</span>
                 </div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>{src.agency}</div>
@@ -249,48 +264,30 @@ function NCEIPanel({ stormType, setStormType, stormData, loading, onLoad }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div className="envis-card">
-        <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: '0.9rem', marginBottom: '0.75rem' }}>NCEI Storm Events Historical Lookup</h3>
+        <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: '0.9rem', marginBottom: '0.75rem' }}>NCEI Storm Events Lookup Status</h3>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: '160px' }}>
-            <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em', display: 'block', marginBottom: '0.3rem' }}>
+            <label htmlFor="storm-event-type" style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em', display: 'block', marginBottom: '0.3rem' }}>
               Event Type
             </label>
-            <select value={stormType} onChange={e => setStormType(e.target.value)}>
+            <select id="storm-event-type" value={stormType} onChange={e => setStormType(e.target.value)}>
               {STORM_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
             </select>
           </div>
           <button className="btn-primary" onClick={onLoad} disabled={loading}>
-            {loading ? 'Loading...' : 'Query NCEI'}
+            {loading ? 'Checking...' : 'Check lookup status'}
           </button>
         </div>
       </div>
 
+      <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+        Historical observations are unavailable. The Storm Events adapter is not implemented; configuring an API key does not complete it.
+      </p>
       {stormData && (
-        <div className="envis-card">
-          <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: '0.9rem', marginBottom: '0.75rem' }}>
-            Historical Data: {stormData.event_type}
-          </h3>
-          {stormData.note && (
-            <div style={{ background: 'var(--navy-900)', border: '1px solid var(--border)', borderRadius: '6px', padding: '0.75rem', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-              {stormData.note}
-            </div>
-          )}
-          {stormData.mock_data && (
-            <div>
-              <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '0.5rem' }}>Historical Summary (Mock Data)</div>
-              <div className="grid-3">
-                {Object.entries(stormData.mock_data).map(([k, v]) => (
-                  <div key={k} style={{ background: 'var(--navy-900)', border: '1px solid var(--border)', borderRadius: '6px', padding: '0.75rem', textAlign: 'center' }}>
-                    <div style={{ fontFamily: 'Syne, sans-serif', fontSize: '1rem', fontWeight: 700, color: 'var(--accent-cyan)' }}>{String(v)}</div>
-                    <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'capitalize', marginTop: '2px' }}>{k.replace(/_/g, ' ')}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          <div style={{ marginTop: '0.75rem', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-            Source: <a href="https://www.ncdc.noaa.gov/stormevents/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-cyan)' }}>NCEI Storm Events Database</a>
-          </div>
+        <div className="envis-card" role="status" aria-live="polite">
+          <h3>{stormData.status === 'error' ? 'Lookup status could not be loaded' : 'Historical observations unavailable'}</h3>
+          <p>{stormData.event_type}: {stormData.status === 'error' ? 'Reconnect and retry the status check.' : 'No Storm Events observations were retrieved. Example numbers and unrelated climate records are not displayed as historical evidence.'}</p>
+          <a href="https://www.ncdc.noaa.gov/stormevents/" target="_blank" rel="noopener noreferrer">Open the NCEI Storm Events source</a>
         </div>
       )}
     </div>
@@ -299,36 +296,10 @@ function NCEIPanel({ stormType, setStormType, stormData, loading, onLoad }) {
 
 function LeaderboardPanel({ data }) {
   return (
-    <div className="envis-card">
-      <h3 style={{ fontFamily: 'Syne, sans-serif', fontSize: '0.9rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        <BarChart3 size={16} /> Domain Accuracy Leaderboard
-        <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontFamily: 'IBM Plex Mono' }}>(lower Brier = better)</span>
-      </h3>
-      {data.length === 0 ? (
-        <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', padding: '1rem 0' }}>
-          No verified predictions yet. Add observed outcomes to IS-Log entries to calculate Brier scores.
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          {data.map((row, i) => (
-            <div key={row.domain} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.5rem 0', borderBottom: '1px solid var(--border)' }}>
-              <span style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, fontSize: '1rem', color: i === 0 ? 'var(--accent-green)' : 'var(--text-muted)', minWidth: '20px' }}>
-                #{i + 1}
-              </span>
-              <span style={{ fontSize: '0.82rem', flex: 1, textTransform: 'capitalize', color: 'var(--text-primary)' }}>
-                {row.domain.replace('_', ' ')}
-              </span>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{row.count} entries</span>
-              <span style={{ fontSize: '0.78rem', color: 'var(--accent-teal)' }}>
-                {(row.avg_confidence * 100).toFixed(0)}% avg conf
-              </span>
-              <span className="badge badge-cyan">
-                Brier {row.avg_brier_score?.toFixed(3) ?? 'N/A'}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
+    <div className="envis-card" role="status">
+      <h3><BarChart3 size={16} /> Accuracy ranking unavailable</h3>
+      <p>No independently verified outcome provenance is bound to the recorded scores. Existing entries are preserved, but they are not ranked as validation evidence.</p>
+      <p>{data === null ? 'Checking verification status…' : data?.status === 'error' ? 'The status request failed. Reopen this view to retry.' : 'Free-text outcome notes do not establish an observed event or a calibrated probability.'}</p>
     </div>
   );
 }

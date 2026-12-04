@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BookOpen, CheckCircle, XCircle, Clock, BarChart3 } from 'lucide-react';
 
 const API = process.env.REACT_APP_API_URL || 'http://localhost:8000';
@@ -15,31 +15,55 @@ export default function ISLog() {
   const [updateForm, setUpdateForm] = useState({ observed_outcome: '', hit_miss: '', brier_score: '' });
   const [updating, setUpdating] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [verificationNotice, setVerificationNotice] = useState('');
+  const [dataError, setDataError] = useState('');
+  const [changesAvailable, setChangesAvailable] = useState(false);
+  const requestId = useRef(0);
 
   const fetchData = async () => {
+    const request = ++requestId.current;
     setLoading(true);
+    setDataError('');
     try {
+      const capabilityResponse = await fetch(`${API}/capabilities`);
+      if (!capabilityResponse.ok) throw new Error('Record access could not be confirmed. No private records were loaded. Refresh to retry.');
+      const capabilities = await capabilityResponse.json();
+      if (capabilities?.private_records !== 'available') throw new Error('Private record access is unavailable until verified authorization is implemented. No entries were loaded.');
       const params = new URLSearchParams();
       if (filter.domain) params.append('domain', filter.domain);
       if (filter.hit_miss) params.append('hit_miss', filter.hit_miss);
 
-      const [entriesRes, statsRes] = await Promise.allSettled([
-        fetch(`${API}/islog/?${params}&limit=100`).then(r => r.json()),
-        fetch(`${API}/islog/stats`).then(r => r.json()),
+      const read = async (url) => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Private records could not be loaded. Their availability and count are unknown. Refresh to retry.');
+        return response.json();
+      };
+      const [records, summary] = await Promise.all([
+        read(`${API}/islog/?${params}&limit=100`),
+        read(`${API}/islog/stats`),
       ]);
-      if (entriesRes.status === 'fulfilled') setEntries(Array.isArray(entriesRes.value) ? entriesRes.value : []);
-      if (statsRes.status === 'fulfilled') setStats(statsRes.value);
+      if (!Array.isArray(records) || !Number.isSafeInteger(summary?.total_entries) || summary.total_entries < 0) throw new Error('The private record response could not be confirmed. Refresh to retry.');
+      if (request !== requestId.current) return;
+      setEntries(records);
+      setStats(summary);
+      setChangesAvailable(capabilities.record_changes === 'available');
     } catch (err) {
-      console.error(err);
+      if (request !== requestId.current) return;
+      setEntries([]);
+      setStats(null);
+      setSelected(null);
+      setChangesAvailable(false);
+      setDataError(err.message || 'Private records could not be loaded. Refresh to retry.');
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { fetchData(); }, [filter]);
+  useEffect(() => { fetchData(); return () => { requestId.current += 1; }; }, [filter]);
 
   const handleUpdate = async () => {
+    if (!changesAvailable) { setVerificationNotice('Record changes are unavailable. Your input was not submitted.'); return; }
     if (!selected) return;
     setUpdating(true);
     try {
@@ -66,16 +90,20 @@ export default function ISLog() {
   };
 
   const handleVerify = async (id) => {
+    if (!changesAvailable) { setVerificationNotice('Verification is unavailable. No request was submitted.'); return; }
     try {
       const resp = await fetch(`${API}/verification/verify/${id}`, { method: 'POST' });
-      if (resp.ok) fetchData();
+      if (!resp.ok) throw new Error('Verification status could not be loaded. Existing records were not changed.');
+      await resp.json();
+      setVerificationNotice('Verification remains unavailable. Free-text notes and recorded scores are not independently verified outcome evidence. Existing records were not changed.');
     } catch (err) {
-      console.error(err);
+      setVerificationNotice(err.message || 'Verification status could not be loaded.');
     }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+      <div className="envis-card" role="status">Recorded predictions, confidence values and outcomes are unverified entries. They do not establish calibration or forecast accuracy.{verificationNotice && <p aria-live="polite">{verificationNotice}</p>}</div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <h2 style={{ fontFamily: 'Syne, sans-serif', fontSize: '1.4rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -85,14 +113,14 @@ export default function ISLog() {
             Intelligence Statement Log — prediction tracking with Brier scores
           </p>
         </div>
-        <button className="btn-primary" onClick={() => setShowCreate(!showCreate)} style={{ fontSize: '0.78rem' }}>
-          + New Entry
+        <button className="btn-primary" disabled={!changesAvailable || loading} onClick={() => setShowCreate(!showCreate)} style={{ fontSize: '0.78rem' }}>
+          {changesAvailable ? '+ New Entry' : 'Entry changes unavailable'}
         </button>
       </div>
 
       {stats && <StatsRow stats={stats} />}
 
-      {showCreate && <CreateEntryForm onCreated={() => { fetchData(); setShowCreate(false); }} />}
+      {showCreate && <CreateEntryForm changesAvailable={changesAvailable} onCreated={() => { fetchData(); setShowCreate(false); }} />}
 
       <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: '140px' }}>
@@ -112,9 +140,11 @@ export default function ISLog() {
 
       {loading ? (
         <div className="loading-pulse envis-card" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>Loading IS-Log entries...</div>
+      ) : dataError ? (
+        <div className="envis-card" role="alert">{dataError}</div>
       ) : entries.length === 0 ? (
         <div className="envis-card" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-          No entries found. Use the AI Wizard (with Auto-Log enabled) to create entries.
+          No entries were returned from the authorized record query. AI processing and automatic logging remain unavailable.
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -125,6 +155,7 @@ export default function ISLog() {
               selected={selected?.id === entry.id}
               onSelect={() => setSelected(selected?.id === entry.id ? null : entry)}
               onVerify={() => handleVerify(entry.id)}
+              changesAvailable={changesAvailable}
             />
           ))}
         </div>
@@ -174,7 +205,7 @@ export default function ISLog() {
             </div>
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
               <button className="btn-secondary" onClick={() => setSelected(null)}>Cancel</button>
-              <button className="btn-primary" onClick={handleUpdate} disabled={updating}>
+              <button className="btn-primary" onClick={handleUpdate} disabled={updating || !changesAvailable}>
                 {updating ? 'Saving...' : 'Save Update'}
               </button>
             </div>
@@ -204,7 +235,7 @@ function StatsRow({ stats }) {
   );
 }
 
-function EntryCard({ entry, selected, onSelect, onVerify }) {
+function EntryCard({ entry, selected, onSelect, onVerify, changesAvailable }) {
   const HIT_MISS_CONFIG = {
     hit: { icon: <CheckCircle size={14} />, color: 'var(--accent-green)', class: 'badge-green' },
     miss: { icon: <XCircle size={14} />, color: 'var(--accent-red)', class: 'badge-red' },
@@ -253,10 +284,11 @@ function EntryCard({ entry, selected, onSelect, onVerify }) {
           {entry.hit_miss === 'pending' && entry.observed_outcome && (
             <button
               className="btn-secondary"
+              disabled={!changesAvailable}
               onClick={e => { e.stopPropagation(); onVerify(); }}
               style={{ fontSize: '0.65rem', padding: '0.25rem 0.6rem' }}
             >
-              Verify
+              {changesAvailable ? 'Verify' : 'Verification unavailable'}
             </button>
           )}
         </div>
@@ -275,7 +307,7 @@ function EntryCard({ entry, selected, onSelect, onVerify }) {
   );
 }
 
-function CreateEntryForm({ onCreated }) {
+function CreateEntryForm({ onCreated, changesAvailable }) {
   const [form, setForm] = useState({
     domain: 'meteorology',
     prediction: '',
@@ -288,6 +320,7 @@ function CreateEntryForm({ onCreated }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!changesAvailable) return;
     setSubmitting(true);
     try {
       const body = {
@@ -352,7 +385,7 @@ function CreateEntryForm({ onCreated }) {
           </div>
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-          <button type="submit" className="btn-primary" disabled={submitting || !form.prediction}>
+          <button type="submit" className="btn-primary" disabled={submitting || !changesAvailable || !form.prediction}>
             {submitting ? 'Creating...' : 'Create Entry'}
           </button>
         </div>
